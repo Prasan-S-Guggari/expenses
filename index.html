@@ -58,8 +58,14 @@ body{margin:0;padding-top:env(safe-area-inset-top,0px)}
   </section>
   <section><h2>Entries</h2><ul id="list"></ul></section>
   <section><h2>Cards</h2><ul id="cards"></ul></section>
+  <section><h2>GitHub sync</h2>
+    <p class="mute">Saves a copy to your private expense-data repository.</p>
+    <div id="connect" class="row"><input id="token" type="password" placeholder="Paste token here" aria-label="GitHub token" autocomplete="off"><button id="link">Connect</button></div>
+    <div id="linked" class="row" hidden><button id="syncNow">Sync now</button><button id="unlink">Disconnect</button></div>
+    <div id="smsg" class="mute" role="status"></div>
+  </section>
   <section><h2>Backup</h2>
-    <p class="mute">Entries are stored only on this phone. Save a backup to Files now and then.</p>
+    <p class="mute">Entries are saved on this phone. Save a backup to Files now and then.</p>
     <div class="row"><button id="backup">Save backup</button><button id="restore">Restore backup</button></div>
     <input id="file" type="file" accept=".json,application/json" hidden>
     <div id="bmsg" class="mute" role="status"></div>
@@ -103,7 +109,7 @@ function edit(i){editing=i;armed=false;$("amount").value=i.amount;$("card").valu
 const KEY="expenses-v1";
 function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(d){items=d.items;budgets=d.budgets}}catch(e){$("msg").textContent="Couldn't read saved entries."}}
 function save(nextItems,nextBudgets,ok){
-  try{localStorage.setItem(KEY,JSON.stringify({items:nextItems,budgets:nextBudgets}));items=nextItems;budgets=nextBudgets;$("msg").textContent=ok;render();return true}
+  try{localStorage.setItem(KEY,JSON.stringify({items:nextItems,budgets:nextBudgets}));items=nextItems;budgets=nextBudgets;$("msg").textContent=ok;render();mark();return true}
   catch(e){$("msg").textContent="Could not save. Turn off Private Browsing or free some space.";return false}
 }
 $("form").onsubmit=e=>{e.preventDefault();
@@ -136,7 +142,58 @@ $("file").onchange=async()=>{
 };
 function move(n){const [y,m]=month.split("-");month=ym(new Date(y,m-1+n,1));reset();render()}
 $("prev").onclick=()=>move(-1);$("next").onclick=()=>move(1);
-load();render();
+const URL_="https://api.github.com/repos/Prasan-S-Guggari/expense-data/contents/data.json";
+const TK="expenses-token",SK="expenses-sync";
+let changes=0,busy=false;
+const get=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+const state=()=>{try{return JSON.parse(get(SK))||{}}catch(e){return {}}};
+const setState=v=>localStorage.setItem(SK,JSON.stringify(v));
+const say=t=>{$("smsg").textContent=t};
+function linkedUI(){const on=!!get(TK);$("connect").hidden=on;$("linked").hidden=!on}
+function mark(){changes++;setState({...state(),dirty:true});sync()}
+const toB64=t=>btoa(Array.from(new TextEncoder().encode(t),b=>String.fromCharCode(b)).join(""));
+const fromB64=b=>new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\s/g,"")),c=>c.charCodeAt(0)));
+function api(method,body){return fetch(URL_,{method,cache:"no-store",headers:{Authorization:"Bearer "+get(TK),Accept:"application/vnd.github+json"},body:body&&JSON.stringify(body)})}
+async function sync(){
+  if(!get(TK)||busy)return;
+  busy=true;say("Syncing…");let again=false;
+  try{
+    const r=await api("GET");
+    if(!r.ok&&r.status!==404)throw r.status;
+    const file=r.ok?await r.json():null;
+    const remote=file?JSON.parse(fromB64(file.content)):null;
+    if(remote&&!Array.isArray(remote.items))throw "bad";
+    const st=state(),start=changes;
+    let push=!file||!!st.dirty;
+    if(file&&file.sha!==st.sha){
+      if(st.dirty||(!st.sha&&items.length)){
+        // both sides have changes: keep every entry, this phone wins on the same entry
+        const ids=new Set(items.map(i=>i.id));
+        items=[...items,...remote.items.filter(i=>!ids.has(i.id))];budgets={...remote.budgets,...budgets};push=true;
+      }else{items=remote.items;budgets=remote.budgets||{};push=false}
+      localStorage.setItem(KEY,JSON.stringify({items,budgets}));render();
+    }
+    let sha=file&&file.sha;
+    if(push){
+      const w=await api("PUT",{message:"Update expenses",content:toB64(JSON.stringify({items,budgets},null,1)),...(sha&&{sha})});
+      if(!w.ok)throw w.status;
+      sha=(await w.json()).content.sha;
+    }
+    again=changes!==start;
+    setState({sha,dirty:again});
+    say("Synced at "+new Date().toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit"}));
+  }catch(e){
+    say(e===401?"GitHub rejected the token. Disconnect and paste a new one.":e===403||e===404?"No access. Check the token can read and write expense-data.":"Not synced. Your entries are safe on this phone. Tap Sync now to retry.");
+  }
+  busy=false;
+  if(again)sync();
+}
+$("link").onclick=()=>{const t=$("token").value.trim();if(!t)return;localStorage.setItem(TK,t);setState({dirty:state().dirty});$("token").value="";linkedUI();sync()};
+$("unlink").onclick=()=>{localStorage.removeItem(TK);localStorage.removeItem(SK);linkedUI();say("Disconnected. Entries stay on this phone.")};
+$("syncNow").onclick=sync;
+addEventListener("online",sync);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)sync()});
+load();render();linkedUI();sync();
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
 </script>
