@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>My expenses</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Expenses">
+<style>
+/* single phone column: month, balance, add form, entries, cards */
+:root{--bg:#f2f5f4;--panel:#fff;--fg:#14211f;--mute:#5d6d69;--line:#dbe4e1;--accent:#0b6e5f;--onaccent:#fff;--bad:#b3341f}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1716;--panel:#172321;--fg:#e8f0ee;--mute:#93a5a0;--line:#2a3a37;--accent:#4fc2ad;--onaccent:#06211c;--bad:#ff8a75;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1716;--panel:#172321;--fg:#e8f0ee;--mute:#93a5a0;--line:#2a3a37;--accent:#4fc2ad;--onaccent:#06211c;--bad:#ff8a75;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:16px/1.45 -apple-system,system-ui,sans-serif}
+main{max-width:480px;margin:auto;padding-block:14px 40px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:14px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;min-width:0}
+h2{font-size:15px;margin:0 0 8px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.mute{color:var(--mute);font-size:13px}
+.big{font-size:34px;font-weight:700;font-variant-numeric:tabular-nums}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:600}
+button,input,select{font:inherit;color:inherit;border:1px solid var(--line);border-radius:10px;background:var(--panel);min-height:44px;padding:0 12px;box-sizing:border-box}
+input,select{width:100%;min-width:0;font-size:16px}
+button{cursor:pointer}
+.primary{background:var(--accent);color:var(--onaccent);border-color:var(--accent);font-weight:600}
+form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.wide{grid-column:1/-1}
+ul{list-style:none;margin:0;padding:0}
+li{border-top:1px solid var(--line);padding:8px 0;min-width:0}
+li:first-child{border-top:0}
+.item{width:100%;border:0;padding:0;background:none;text-align:left}
+.item span:first-child{min-width:0;overflow-wrap:anywhere}
+.bad{color:var(--bad)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+body{margin:0;padding-top:env(safe-area-inset-top,0px)}
+[hidden]{display:none!important}
+</style></head><body>
+<main>
+  <div class="row"><button id="prev" aria-label="Previous month">‹</button><strong id="month"></strong><button id="next" aria-label="Next month">›</button></div>
+  <section>
+    <div class="mute">Spent this month</div>
+    <div class="big" id="spent">₹0</div>
+    <div id="left" class="mute"></div>
+    <div class="row" style="margin-top:10px"><input id="budget" type="number" inputmode="decimal" min="0" placeholder="Money available (₹)" aria-label="Money available"><button id="saveBudget">Save</button></div>
+  </section>
+  <section>
+    <h2 id="formTitle">Add expense</h2>
+    <form id="form">
+      <input id="amount" type="number" inputmode="decimal" min="1" step="any" placeholder="Amount (₹)" aria-label="Amount" required>
+      <select id="card" aria-label="Card"></select>
+      <input id="desc" class="wide" placeholder="What was it for?" aria-label="Note" maxlength="100" required>
+      <input id="date" class="wide" type="date" aria-label="Date (optional)">
+      <button class="primary wide" id="add">Add expense</button>
+      <button type="button" id="cancel" hidden>Cancel</button>
+      <button type="button" id="del" class="bad" hidden>Delete</button>
+    </form>
+    <div id="msg" class="mute" role="status"></div>
+  </section>
+  <section><h2>Entries</h2><ul id="list"></ul></section>
+  <section><h2>Cards</h2><ul id="cards"></ul></section>
+  <section><h2>Backup</h2>
+    <p class="mute">Entries are stored only on this phone. Save a backup to Files now and then.</p>
+    <div class="row"><button id="backup">Save backup</button><button id="restore">Restore backup</button></div>
+    <input id="file" type="file" accept=".json,application/json" hidden>
+    <div id="bmsg" class="mute" role="status"></div>
+  </section>
+</main>
+<script>
+const CARDS=[["Axis Flipkart",10,30],["Axis MyZone",20,9],["Axis Neo",26,11],["HDFC Millennia",18,7],["HDFC RuPay",18,7],["Cash / UPI"]];
+const $=id=>document.getElementById(id);
+const inr=n=>(n<0?"−₹":"₹")+Math.abs(n).toLocaleString("en-IN",{maximumFractionDigits:2});
+const ym=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");
+let month=ym(new Date())<"2027-01"?"2027-01":ym(new Date());
+let items=[],budgets={},editing=null,armed=false;
+CARDS.forEach(c=>$("card").add(new Option(c[0])));
+function nextDue(day){const t=new Date();t.setHours(0,0,0,0);let d=new Date(t.getFullYear(),t.getMonth(),day);if(d<t)d=new Date(t.getFullYear(),t.getMonth()+1,day);return d}
+function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
+function render(){
+  const [y,m]=month.split("-");
+  $("month").textContent=new Date(y,m-1,1).toLocaleDateString("en-IN",{month:"long",year:"numeric"});
+  const list=items.filter(i=>i.month===month);
+  const total=list.reduce((s,i)=>s+i.amount,0),b=budgets[month];
+  $("spent").textContent=inr(total);
+  $("left").textContent=b==null?"Add your money available to see the balance.":inr(b-total)+" left of "+inr(b);
+  $("left").className=b!=null&&total>b?"bad":"mute";
+  if(document.activeElement!==$("budget"))$("budget").value=b??"";
+  $("list").replaceChildren(...(list.length?list.map(i=>{
+    const li=el("li"),btn=el("button",null,"item row"),a=el("span");
+    a.append(el("div",i.desc),el("div",i.card+(i.date?" · "+i.date.split("-").reverse().join("/"):""),"mute"));
+    btn.append(a,el("span",inr(i.amount),"num"));btn.onclick=()=>edit(i);li.append(btn);return li;
+  }):[el("li","Nothing added for this month yet.","mute")]));
+  $("cards").replaceChildren(...CARDS.map(([name,bill,due])=>{
+    const li=el("li",null,"row"),a=el("span");a.append(el("div",name));
+    if(due)a.append(el("div","Bills "+bill+" · next due "+nextDue(due).toLocaleDateString("en-IN",{day:"numeric",month:"short"}),"mute"));
+    li.append(a,el("span",inr(list.filter(i=>i.card===name).reduce((s,i)=>s+i.amount,0)),"num"));return li;
+  }));
+}
+function reset(){editing=null;armed=false;$("form").reset();$("formTitle").textContent="Add expense";$("add").textContent="Add expense";$("del").textContent="Delete";$("cancel").hidden=$("del").hidden=true}
+function edit(i){editing=i;armed=false;$("amount").value=i.amount;$("card").value=i.card;$("desc").value=i.desc;$("date").value=i.date||"";$("formTitle").textContent="Edit expense";$("add").textContent="Save changes";$("cancel").hidden=$("del").hidden=false;$("form").scrollIntoView({behavior:"smooth",block:"center"})}
+const KEY="expenses-v1";
+function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(d){items=d.items;budgets=d.budgets}}catch(e){$("msg").textContent="Couldn't read saved entries."}}
+function save(nextItems,nextBudgets,ok){
+  try{localStorage.setItem(KEY,JSON.stringify({items:nextItems,budgets:nextBudgets}));items=nextItems;budgets=nextBudgets;$("msg").textContent=ok;render();return true}
+  catch(e){$("msg").textContent="Could not save. Turn off Private Browsing or free some space.";return false}
+}
+$("form").onsubmit=e=>{e.preventDefault();
+  const date=$("date").value,d={id:editing?editing.id:"e"+Date.now(),desc:$("desc").value.trim(),card:$("card").value,amount:Number($("amount").value),date,month:editing?editing.month:month};
+  if(date)d.month=date.slice(0,7);
+  if(!d.desc||!(d.amount>0))return;
+  const next=editing?items.map(i=>i.id===d.id?d:i):[...items,d];
+  month=d.month;
+  if(save(next,budgets,"Saved"))reset();
+};
+$("cancel").onclick=reset;
+$("del").onclick=()=>{if(!armed){armed=true;$("del").textContent="Tap again to delete";return}if(save(items.filter(i=>i.id!==editing.id),budgets,"Deleted"))reset()};
+$("saveBudget").onclick=()=>{const v=$("budget").value,b={...budgets};if(v==="")delete b[month];else b[month]=Number(v);$("budget").blur();save(items,b,"Saved")};
+$("backup").onclick=async()=>{
+  const name="expenses-backup-"+new Date().toISOString().slice(0,10)+".json";
+  const file=new File([JSON.stringify({items,budgets},null,1)],name,{type:"application/json"});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file]})}catch(e){}return}
+  const a=document.createElement("a");a.href=URL.createObjectURL(file);a.download=name;a.click();
+};
+$("restore").onclick=()=>$("file").click();
+$("file").onchange=async()=>{
+  const f=$("file").files[0];$("file").value="";if(!f)return;
+  try{
+    const d=JSON.parse(await f.text());
+    if(!Array.isArray(d.items)||!d.items.every(i=>i.id&&typeof i.desc==="string"&&typeof i.month==="string"&&Number.isFinite(i.amount)))throw 0;
+    const ids=new Set(d.items.map(i=>i.id));
+    const ok=save([...items.filter(i=>!ids.has(i.id)),...d.items],{...budgets,...(d.budgets||{})},"");
+    $("bmsg").textContent=ok?"Restored "+d.items.length+" entries.":"Could not restore.";
+  }catch(e){$("bmsg").textContent="That file isn't an expenses backup."}
+};
+function move(n){const [y,m]=month.split("-");month=ym(new Date(y,m-1+n,1));reset();render()}
+$("prev").onclick=()=>move(-1);$("next").onclick=()=>move(1);
+load();render();
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
+</script>
+</body></html>
