@@ -73,7 +73,10 @@ const ym=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");
 let month=ym(new Date())<"2027-01"?"2027-01":ym(new Date());
 let items=[],budgets={},editing=null,armed=false;
 CARDS.forEach(c=>$("card").add(new Option(c[0])));
-function nextDue(day){const t=new Date();t.setHours(0,0,0,0);let d=new Date(t.getFullYear(),t.getMonth(),day);if(d<t)d=new Date(t.getFullYear(),t.getMonth()+1,day);return d}
+// Dates for the bill that falls due in the month on screen
+function dayIn(y,m,d){return new Date(y,m,Math.min(d,new Date(y,m+1,0).getDate()))}
+function cycle(bill,due){const [y,m]=month.split("-").map(Number);return [dayIn(y,bill>due?m-2:m-1,bill),dayIn(y,m-1,due)]}
+const short=d=>d.toLocaleDateString("en-IN",{day:"numeric",month:"short"});
 function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
 function render(){
   const [y,m]=month.split("-");
@@ -91,7 +94,7 @@ function render(){
   }):[el("li","Nothing added for this month yet.","mute")]));
   $("cards").replaceChildren(...CARDS.map(([name,bill,due])=>{
     const li=el("li",null,"row"),a=el("span");a.append(el("div",name));
-    if(due)a.append(el("div","Bills "+bill+" · next due "+nextDue(due).toLocaleDateString("en-IN",{day:"numeric",month:"short"}),"mute"));
+    if(due){const [from,to]=cycle(bill,due);a.append(el("div","Bill "+short(from)+" · due "+short(to),"mute"))}
     li.append(a,el("span",inr(list.filter(i=>i.card===name).reduce((s,i)=>s+i.amount,0)),"num"));return li;
   }));
 }
